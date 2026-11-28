@@ -35,12 +35,21 @@ async function validateResendApiKey(apiKey) {
     const domains = response.data?.data || [];
     return { ok: true, domainCount: domains.length };
   } catch (error) {
+    const status = error.response?.status;
     const msg =
       error.response?.data?.message ||
       error.response?.data?.error ||
       error.message ||
       'Resend rejected this API key';
-    return { ok: false, message: msg, status: error.response?.status };
+
+  // Some keys only have "send" permission — domains list fails but send still works.
+    if (status === 403 && trimmed.startsWith('re_')) {
+      return { ok: true, domainCount: null, limitedVerify: true };
+    }
+    if (status === 401) {
+      return { ok: false, message: msg || 'Invalid Resend API key', status };
+    }
+    return { ok: false, message: msg, status };
   }
 }
 
