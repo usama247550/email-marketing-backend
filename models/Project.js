@@ -42,7 +42,7 @@ const projectSchema = new mongoose.Schema({
   },
   sendingMethod: {
     type: String,
-    enum: ['smtp', 'brevo_api'],
+    enum: ['smtp', 'brevo_api', 'resend_api'],
     default: 'brevo_api'
   },
   emailApiAccountId: {

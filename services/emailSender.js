@@ -62,6 +62,21 @@ const sendEmailViaBrevo = async (apiKey, emailData) => {
   }
 };
 
+const sendEmailViaResend = async (apiKey, emailData) => {
+  try {
+    const response = await axios.post('https://api.resend.com/emails', emailData, {
+      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+      timeout: 30_000,
+    });
+    return { success: true, messageId: response.data?.id };
+  } catch (error) {
+    console.error('Resend API error:', error.response?.data || error.message);
+    const detail = error.response?.data?.message;
+    const msg = detail || error.message || 'Unknown Resend API error';
+    return { success: false, error: msg };
+  }
+};
+
 const sendEmailViaSMTP = async (transporter, emailData) => {
   try {
     const result = await transporter.sendMail(emailData);
@@ -89,12 +104,19 @@ const setupTransport = async (project, { skipVerify = false } = {}) => {
   let emailApiAccount = null;
   let transporter = null;
 
-  if (sendingMethod === 'brevo_api') {
-    // project must already have emailApiAccountId populated
+  if (sendingMethod === 'brevo_api' || sendingMethod === 'resend_api') {
     emailApiAccount = project.emailApiAccountId;
     if (!emailApiAccount || !emailApiAccount.apiKey) {
+      const label = sendingMethod === 'resend_api' ? 'Resend' : 'Brevo';
       throw new Error(
-        'No Brevo API account linked to this project. Please configure one in Settings.'
+        `No ${label} API account linked to this project. Please configure one in Settings.`
+      );
+    }
+    const wantProvider = sendingMethod === 'resend_api' ? 'resend' : 'brevo';
+    if (emailApiAccount.provider !== wantProvider) {
+      throw new Error(
+        `This project uses ${sendingMethod} but the linked account is "${emailApiAccount.provider}". ` +
+          'Pick a matching account in Settings.'
       );
     }
   } else if (sendingMethod === 'smtp') {
@@ -124,7 +146,7 @@ const setupTransport = async (project, { skipVerify = false } = {}) => {
         await withTimeout(
           transporter.verify(),
           25_000,
-          'SMTP connection timed out. Check Hostinger host/port (try 587), email password, and that sender matches the mailbox.'
+          'SMTP connection timed out. Railway often blocks SMTP — switch the project to Resend API in Settings instead of SMTP.'
         );
       } catch (smtpError) {
         throw new Error('SMTP configuration error: ' + smtpError.message);
@@ -235,6 +257,15 @@ const sendEmailsToLeads = async ({
           tags:        [`tid_${trackingId}`], // echoed back in Brevo webhooks
         };
         emailResult = await sendEmailViaBrevo(emailApiAccount.apiKey, brevoEmailData);
+      } else if (sendingMethod === 'resend_api') {
+        const fromName = project.senderName || project.senderEmail;
+        const resendEmailData = {
+          from:    `${fromName} <${project.senderEmail}>`,
+          to:      [lead.email],
+          subject: personalizedSubject,
+          html:    finalBody,
+        };
+        emailResult = await sendEmailViaResend(emailApiAccount.apiKey, resendEmailData);
       } else {
         const smtpEmailData = {
           from:    `"${project.senderName || project.senderEmail}" <${project.senderEmail}>`,
@@ -247,7 +278,10 @@ const sendEmailsToLeads = async ({
 
       // ── Persist result ────────────────────────────────────────────────────
       if (emailResult.success) {
-        if (sendingMethod === 'brevo_api' && emailResult.messageId) {
+        if (
+          (sendingMethod === 'brevo_api' || sendingMethod === 'resend_api') &&
+          emailResult.messageId
+        ) {
           emailLog.brevoMessageId = emailResult.messageId;
         }
         await emailLog.save();
@@ -305,6 +339,7 @@ module.exports = {
   generateTrackingToken,
   replaceTemplateVariables,
   sendEmailViaBrevo,
+  sendEmailViaResend,
   sendEmailViaSMTP,
   sleep,
 };

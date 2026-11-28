@@ -1,15 +1,15 @@
 const EmailApiAccount = require('../models/EmailApiAccount');
-const {
-  normalizeApiKey,
-  validateBrevoApiKey,
-  classifyBrevoKey,
-} = require('../services/brevoClient');
+const { classifyBrevoKey } = require('../services/brevoClient');
+const { classifyResendKey } = require('../services/resendClient');
+const { normalizeApiKey, validateEmailApiKey } = require('../services/emailApiKeyValidate');
 
 function attachKeyMeta(accountDoc) {
   const obj = accountDoc.toObject ? accountDoc.toObject() : accountDoc;
+  const keyType =
+    obj.provider === 'resend' ? classifyResendKey(obj.apiKey) : classifyBrevoKey(obj.apiKey);
   return {
     ...obj,
-    keyType: classifyBrevoKey(obj.apiKey),
+    keyType,
   };
 }
 
@@ -60,6 +60,7 @@ exports.create = async (req, res) => {
   try {
     const { name, provider = 'brevo', apiKey } = req.body;
     const cleanKey = normalizeApiKey(apiKey);
+    const effectiveProvider = provider === 'resend' ? 'resend' : 'brevo';
 
     if (!name || !cleanKey) {
       return res.status(400).json({
@@ -68,7 +69,7 @@ exports.create = async (req, res) => {
       });
     }
 
-    const keyCheck = await validateBrevoApiKey(cleanKey);
+    const keyCheck = await validateEmailApiKey(effectiveProvider, cleanKey);
     if (!keyCheck.ok) {
       return res.status(400).json({
         success: false,
@@ -86,15 +87,21 @@ exports.create = async (req, res) => {
 
     const account = new EmailApiAccount({
       name,
-      provider,
+      provider: effectiveProvider,
       apiKey: cleanKey,
     });
 
     await account.save();
 
+    const providerLabel = effectiveProvider === 'resend' ? 'Resend' : 'Brevo';
+  const detail =
+    effectiveProvider === 'resend'
+      ? `${keyCheck.domainCount ?? 0} domain(s)`
+      : keyCheck.accountEmail || 'OK';
+
     res.status(201).json({
       success: true,
-      message: `Email API account created (Brevo: ${keyCheck.accountEmail || 'OK'})`,
+      message: `Email API account created (${providerLabel}: ${detail})`,
       data: attachKeyMeta(account),
     });
   } catch (error) {
@@ -136,7 +143,9 @@ exports.update = async (req, res) => {
     if (provider) account.provider = provider;
     if (apiKey) {
       const cleanKey = normalizeApiKey(apiKey);
-      const keyCheck = await validateBrevoApiKey(cleanKey);
+      const effectiveProvider =
+        provider && provider !== account.provider ? provider : account.provider;
+      const keyCheck = await validateEmailApiKey(effectiveProvider, cleanKey);
       if (!keyCheck.ok) {
         return res.status(400).json({
           success: false,
@@ -173,19 +182,21 @@ exports.test = async (req, res) => {
       });
     }
 
-    const keyCheck = await validateBrevoApiKey(account.apiKey);
+    const keyCheck = await validateEmailApiKey(account.provider, account.apiKey);
     if (!keyCheck.ok) {
       return res.status(400).json({
         success: false,
         message: keyCheck.message,
-        keyType: classifyBrevoKey(account.apiKey),
+        keyType: attachKeyMeta(account).keyType,
       });
     }
 
     return res.json({
       success: true,
       message: 'API key is valid',
+      provider: account.provider,
       brevoAccountEmail: keyCheck.accountEmail,
+      domainCount: keyCheck.domainCount,
       plan: keyCheck.plan,
       accountName: account.name,
       keyType: 'api',

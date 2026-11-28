@@ -8,7 +8,7 @@ const emailApiAccountSchema = new mongoose.Schema({
   },
   provider: {
     type: String,
-    enum: ['brevo'],
+    enum: ['brevo', 'resend'],
     default: 'brevo',
     required: true
   },
