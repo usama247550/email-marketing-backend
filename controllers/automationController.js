@@ -1,5 +1,6 @@
 const Automation = require('../models/Automation');
 const { parseSendSchedule } = require('../services/sendSchedule');
+const { runAutomation, countReadyToSendLeads } = require('../services/automationEngine');
 
 // ─── GET /api/automations ─────────────────────────────────────────────────────
 
@@ -13,7 +14,19 @@ exports.getAllAutomations = async (req, res) => {
       .populate('templateId', 'name subject')
       .sort({ createdAt: -1 });
 
-    res.json({ success: true, count: automations.length, data: automations });
+    const data = await Promise.all(
+      automations.map(async (doc) => {
+        const obj = doc.toObject();
+        try {
+          obj.readyToSendCount = await countReadyToSendLeads(doc);
+        } catch {
+          obj.readyToSendCount = 0;
+        }
+        return obj;
+      })
+    );
+
+    res.json({ success: true, count: data.length, data });
   } catch (error) {
     console.error('Error fetching automations:', error);
     res.status(500).json({ success: false, message: 'Failed to fetch automations', error: error.message });
@@ -38,6 +51,14 @@ exports.getAutomationById = async (req, res) => {
     res.status(500).json({ success: false, message: 'Failed to fetch automation', error: error.message });
   }
 };
+
+function sanitizeFinderTimes(times) {
+  if (!Array.isArray(times)) return null;
+  const clean = times
+    .map((t) => (typeof t === 'string' ? t.trim() : ''))
+    .filter((t) => /^\d{2}:\d{2}$/.test(t));
+  return clean.length > 0 ? clean : null;
+}
 
 // Helper to validate and clean finder settings
 function validateFinder(finder) {
@@ -119,6 +140,10 @@ exports.createAutomation = async (req, res) => {
 
     const schedule = parseSendSchedule(req.body);
 
+    const splitFindSend =
+      req.body.splitFindSend === undefined ? true : Boolean(req.body.splitFindSend);
+    const finderScheduleTimes = sanitizeFinderTimes(req.body.finderScheduleTimes);
+
     const automation = new Automation({
       name: name.trim(),
       projectId,
@@ -127,6 +152,8 @@ exports.createAutomation = async (req, res) => {
       scheduledTime,
       status: status || 'active',
       leadSource: effectiveLeadSource,
+      splitFindSend,
+      ...(finderScheduleTimes ? { finderScheduleTimes } : {}),
       emailGapSeconds: schedule.emailGapSeconds,
       partCount: schedule.partCount,
       partGapMinutes: schedule.partGapMinutes,
@@ -159,7 +186,13 @@ exports.updateAutomation = async (req, res) => {
     const allowed = [
       'name', 'projectId', 'templateId', 'dailyLimit', 'scheduledTime', 'status',
       'leadSource', 'finder', 'emailGapSeconds', 'partCount', 'partGapMinutes',
+      'splitFindSend',
     ];
+
+    if (req.body.finderScheduleTimes !== undefined) {
+      const clean = sanitizeFinderTimes(req.body.finderScheduleTimes);
+      if (clean) automation.finderScheduleTimes = clean;
+    }
 
     const targetLeadSource = req.body.leadSource !== undefined ? req.body.leadSource : automation.leadSource;
 
@@ -205,6 +238,39 @@ exports.updateAutomation = async (req, res) => {
 };
 
 // ─── DELETE /api/automations/:id ──────────────────────────────────────────────
+
+exports.runAutomationNow = async (req, res) => {
+  try {
+    const automation = await Automation.findById(req.params.id);
+    if (!automation) {
+      return res.status(404).json({ success: false, message: 'Automation not found' });
+    }
+
+    const raw = req.body?.phase;
+    const phase = raw === 'finder' || raw === 'send' || raw === 'all' ? raw : 'all';
+
+    const result = await runAutomation(automation._id, { phase });
+
+    const refreshed = await Automation.findById(automation._id)
+      .populate('projectId', 'name senderEmail')
+      .populate('templateId', 'name subject');
+    const obj = refreshed.toObject();
+    obj.readyToSendCount = await countReadyToSendLeads(refreshed);
+
+    res.json({
+      success: true,
+      message: `Automation run (${phase}) finished`,
+      result,
+      data: obj,
+    });
+  } catch (error) {
+    console.error('Error running automation:', error);
+    res.status(500).json({
+      success: false,
+      message: error.message || 'Failed to run automation',
+    });
+  }
+};
 
 exports.deleteAutomation = async (req, res) => {
   try {

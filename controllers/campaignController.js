@@ -33,13 +33,14 @@ async function runCampaignSendInBackground(campaignId) {
       return;
     }
 
-    const { sentCount } = await sendEmailsToLeads({
+    const { sentCount, failedCount } = await sendEmailsToLeads({
       project,
       template,
       leads:    validLeads,
       campaign,
     });
 
+    if (failedCount > 0) campaign.failedCount = failedCount;
     campaign.status = sentCount > 0 ? 'completed' : 'failed';
     campaign.sentAt = new Date();
     await campaign.save();

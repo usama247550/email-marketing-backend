@@ -28,6 +28,14 @@ const campaignSchema = new mongoose.Schema({
     type: Number,
     default: 0
   },
+  failedCount: {
+    type: Number,
+    default: 0,
+  },
+  lastSendError: {
+    type: String,
+    default: null,
+  },
   openedCount: {
     type: Number,
     default: 0

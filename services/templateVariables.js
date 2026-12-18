@@ -34,6 +34,20 @@ const DEFAULT_WEBSITE_ISSUE = 'your website could bring in more local customers'
 const DEFAULT_WEBSITE_ISSUE_DE =
   'Ihre Website könnte Ihnen mehr Anfragen aus der Region bringen';
 
+/** English strings from detectWebsiteIssue → German for {{websiteIssueDe}} */
+const WEBSITE_ISSUE_EN_TO_DE = {
+  [DEFAULT_WEBSITE_ISSUE]:
+    DEFAULT_WEBSITE_ISSUE_DE,
+  'your site is not using a secure https connection':
+    'Ihre Website nutzt keine sichere HTTPS-Verbindung',
+  'your site is difficult to use on a phone':
+    'Ihre Website ist auf dem Smartphone schwer nutzbar',
+  'your Google listing is missing a short description':
+    'In Ihrem Google-Eintrag fehlt eine kurze Beschreibung',
+  'your page is missing a title, so Google has less to show':
+    'Ihrer Seite fehlt ein Titel — Google kann weniger anzeigen',
+};
+
 /**
  * Rich-text editors sometimes split {{websiteIssue}} with <span> etc. Brevo blanks
  * any {{tag}} we fail to replace. Merge tag text back to plain {{name}} first.
@@ -64,6 +78,17 @@ function resolveWebsiteIssue(lead, fallback = DEFAULT_WEBSITE_ISSUE) {
   if (raw == null) return fallback;
   const trimmed = String(raw).trim();
   return trimmed || fallback;
+}
+
+function resolveWebsiteIssueDe(lead, fallback = DEFAULT_WEBSITE_ISSUE_DE) {
+  const en = resolveWebsiteIssue(lead, '');
+  if (!en) return fallback;
+  if (WEBSITE_ISSUE_EN_TO_DE[en]) return WEBSITE_ISSUE_EN_TO_DE[en];
+  const yearMatch = en.match(/copyright year of (\d{4})/i);
+  if (yearMatch) {
+    return `Ihre Website zeigt noch ein Copyright-Jahr aus ${yearMatch[1]}`;
+  }
+  return fallback;
 }
 
 function findTemplateTags(text) {
@@ -127,7 +152,7 @@ function replaceTemplateVariables(text, lead = {}, project = {}) {
     .replace(/\{\{\s*website\s*\}\}/g, lead.website || '[Website]')
     .replace(/\{\{\s*senderName\s*\}\}/g, sender)
     .replace(/\{\{\s*websiteIssue\s*\}\}/gi, resolveWebsiteIssue(lead, DEFAULT_WEBSITE_ISSUE))
-    .replace(/\{\{\s*websiteIssueDe\s*\}\}/gi, resolveWebsiteIssue(lead, DEFAULT_WEBSITE_ISSUE_DE));
+    .replace(/\{\{\s*websiteIssueDe\s*\}\}/gi, resolveWebsiteIssueDe(lead, DEFAULT_WEBSITE_ISSUE_DE));
 }
 
 module.exports = {
@@ -136,6 +161,7 @@ module.exports = {
   DEFAULT_WEBSITE_ISSUE_DE,
   normalizeMergeTagsInHtml,
   resolveWebsiteIssue,
+  resolveWebsiteIssueDe,
   findUnknownVariables,
   unknownVariableMessage,
   assertTemplateVariables,

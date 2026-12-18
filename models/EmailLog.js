@@ -22,6 +22,10 @@ const emailLogSchema = new mongoose.Schema({
     enum: ['sent', 'failed', 'opened', 'unsubscribed', 'bounced'],
     default: 'sent'
   },
+  failReason: {
+    type: String,
+    trim: true,
+  },
   sentAt: {
     type: Date,
     default: Date.now

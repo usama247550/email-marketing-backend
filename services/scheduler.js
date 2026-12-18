@@ -1,153 +1,118 @@
 /**
  * services/scheduler.js
  *
- * Every minute, checks for active Automations whose scheduledTime (HH:mm)
- * matches the CURRENT TIME in the configured timezone, and that haven't
- * already run today (in that same timezone), then fires them.
+ * Automations with splitFindSend (default):
+ *   - Lead finder at finderScheduleTimes (e.g. 09:00, 13:00, 17:00), min 2h apart
+ *   - Send emails at scheduledTime once per day
  *
- * Timezone config
- * ───────────────
- * Set SCHEDULER_TIMEZONE to any IANA timezone string.
- * Defaults to "Asia/Karachi" (Pakistan Standard Time, UTC+5).
- *
- *   SCHEDULER_TIMEZONE=Asia/Karachi     (PKT, UTC+5 — default)
- *   SCHEDULER_TIMEZONE=UTC              (no conversion)
+ * Legacy (splitFindSend false): single combined run at scheduledTime
  */
 
-const cron                             = require('node-cron');
+const cron = require('node-cron');
 const { formatInTimeZone, toZonedTime } = require('date-fns-tz');
-const Automation                       = require('../models/Automation');
-const { runAutomation }                = require('./automationEngine');
-const { pollBrevoOpens }               = require('./brevoEventsPoller');
+const Automation = require('../models/Automation');
+const {
+  runAutomation,
+  getFinderScheduleTimes,
+  FINDER_MIN_GAP_MS,
+} = require('./automationEngine');
+const { pollBrevoOpens } = require('./brevoEventsPoller');
 
-// Prevent overlapping runs of the same automation if a send takes > 1 min
 const runningAutomations = new Set();
-
-// Prevent overlapping Brevo events poller runs
 let isPollerRunning = false;
-let lastWidePassTime = null;
+
+function startOfTodayUTC(nowUTC, TZ) {
+  const zonedNow = toZonedTime(nowUTC, TZ);
+  const startOfTodayTZ = new Date(zonedNow);
+  startOfTodayTZ.setHours(0, 0, 0, 0);
+  return new Date(startOfTodayTZ.getTime() - zonedNow.getTimezoneOffset() * 60 * 1000);
+}
+
+function fireAutomation(automation, phase) {
+  const id = automation._id.toString();
+  if (runningAutomations.has(id)) {
+    console.warn(`[Scheduler] "${automation.name}" already running — skipping overlap.`);
+    return;
+  }
+  runningAutomations.add(id);
+  runAutomation(id, { phase })
+    .catch((err) => {
+      console.error(`[Scheduler] Error in "${automation.name}" (${phase}):`, err.message);
+    })
+    .finally(() => {
+      runningAutomations.delete(id);
+    });
+}
 
 const startScheduler = () => {
   if (process.env.ENABLE_SCHEDULER === 'false') {
-    console.log('[Scheduler] ──────────────────────────────────────────────');
-    console.log('[Scheduler] ENABLE_SCHEDULER is set to "false".');
-    console.log('[Scheduler] Automation scheduler is OFF.');
-    console.log('[Scheduler] ──────────────────────────────────────────────');
+    console.log('[Scheduler] ENABLE_SCHEDULER is "false" — automation scheduler OFF.');
     return;
   }
 
   const TZ = process.env.SCHEDULER_TIMEZONE || 'Asia/Karachi';
-
-  // ── Startup diagnostic log ──────────────────────────────────────────────
   const startupNow = new Date();
-  console.log('[Scheduler] ──────────────────────────────────────────────');
-  console.log('[Scheduler] Automation scheduler starting (ON).');
-  console.log(`[Scheduler] Configured timezone : ${TZ}`);
-  console.log(`[Scheduler] Server UTC time     : ${startupNow.toISOString()}`);
-  console.log(`[Scheduler] Server local time   : ${startupNow.toString()}`);
-  console.log(`[Scheduler] Time in ${TZ} : ${formatInTimeZone(startupNow, TZ, 'yyyy-MM-dd HH:mm:ss zzz')}`);
-  console.log('[Scheduler] Per-minute tick will log every 60 s regardless of matches.');
-  console.log('[Scheduler] ──────────────────────────────────────────────');
+  console.log('[Scheduler] Automation scheduler ON.');
+  console.log(`[Scheduler] Timezone: ${TZ} | now: ${formatInTimeZone(startupNow, TZ, 'yyyy-MM-dd HH:mm:ss')}`);
 
-  // ── Every-minute cron tick ──────────────────────────────────────────────
   cron.schedule('* * * * *', async () => {
     const nowUTC = new Date();
-
-    // ── UNCONDITIONAL first log — fires every single minute no matter what ──
-    // If you see the startup banner above but never see this TICK line,
-    // node-cron is not firing at all (event-loop issue, version problem, etc.)
-    console.log(`[Scheduler] TICK ${nowUTC.toISOString()} | local: ${nowUTC.toString()}`);
-
-    // Current HH:mm in the configured timezone
     const nowTime = formatInTimeZone(nowUTC, TZ, 'HH:mm');
+    const startToday = startOfTodayUTC(nowUTC, TZ);
 
-    // "Start of today" in the configured timezone for the "not yet run today" guard
-    const zonedNow       = toZonedTime(nowUTC, TZ);
-    const startOfTodayTZ = new Date(zonedNow);
-    startOfTodayTZ.setHours(0, 0, 0, 0);
-    const startOfTodayUTC = new Date(
-      startOfTodayTZ.getTime() - (zonedNow.getTimezoneOffset() * 60 * 1000)
-    );
-
-    // ── Query all active automations ────────────────────────────────────────
     let activeAutomations;
     try {
-      activeAutomations = await Automation.find(
-        { status: 'active' },
-        'name scheduledTime lastRunAt'
-      );
+      activeAutomations = await Automation.find({ status: 'active' });
     } catch (err) {
-      console.error('[Scheduler] DB error querying automations:', err.message);
+      console.error('[Scheduler] DB error:', err.message);
       return;
     }
 
-    if (activeAutomations.length === 0) {
-      console.log(`[Scheduler] ${nowTime} ${TZ} | no active automations.`);
-    } else {
-      // ── Per-tick summary — shows every active automation and whether it matches
-      const summary = activeAutomations
-        .map(a => `"${a.name}" @ ${a.scheduledTime}${a.scheduledTime === nowTime ? ' ← MATCH' : ''}`)
-        .join(' | ');
-      console.log(`[Scheduler] ${nowTime} ${TZ} | UTC: ${nowUTC.toISOString()} | ${summary}`);
+    if (activeAutomations.length === 0) return;
 
-      // ── Find automations that match now and haven't run today ───────────────
-      const candidates = activeAutomations.filter(a => {
-        if (a.scheduledTime !== nowTime) return false;
-        if (!a.lastRunAt) return true;                        // never run
-        return new Date(a.lastRunAt) < startOfTodayUTC;      // ran before today (TZ-aware)
-      });
+    for (const automation of activeAutomations) {
+      const split = automation.splitFindSend !== false;
 
-      if (candidates.length > 0) {
-        console.log(
-          `[Scheduler] → Firing ${candidates.length} automation(s): ` +
-          candidates.map(a => `"${a.name}"`).join(', ')
-        );
-
-        for (const automation of candidates) {
-          const id = automation._id.toString();
-
-          if (runningAutomations.has(id)) {
-            console.warn(`[Scheduler] "${automation.name}" already running — skipping overlap.`);
-            continue;
+      if (split && automation.leadSource === 'finder') {
+        const times = getFinderScheduleTimes(automation);
+        if (times.includes(nowTime)) {
+          const last = automation.lastFinderRunAt
+            ? new Date(automation.lastFinderRunAt).getTime()
+            : 0;
+          if (nowUTC.getTime() - last >= FINDER_MIN_GAP_MS) {
+            console.log(`[Scheduler] → Finder "${automation.name}" @ ${nowTime}`);
+            fireAutomation(automation, 'finder');
           }
-
-          runningAutomations.add(id);
-
-          runAutomation(id)
-            .catch(err => {
-              console.error(`[Scheduler] Error in "${automation.name}":`, err.message);
-            })
-            .finally(() => {
-              runningAutomations.delete(id);
-            });
         }
+      }
+
+      if (automation.scheduledTime !== nowTime) continue;
+
+      if (split) {
+        const lastSend = automation.lastSendRunAt
+          ? new Date(automation.lastSendRunAt)
+          : null;
+        if (lastSend && lastSend >= startToday) continue;
+        console.log(`[Scheduler] → Send "${automation.name}" @ ${nowTime}`);
+        fireAutomation(automation, 'send');
+      } else {
+        const last = automation.lastRunAt ? new Date(automation.lastRunAt) : null;
+        if (last && last >= startToday) continue;
+        console.log(`[Scheduler] → Combined "${automation.name}" @ ${nowTime}`);
+        fireAutomation(automation, 'all');
       }
     }
 
-    // ── Brevo events poller (every 5 minutes) ────────────────────────────────
-    // Run the poller every 5 minutes (at :00, :05, :10, etc.)
-    // Every hour (at :00 minute mark), do a wide pass (7 days back)
     const minute = nowUTC.getMinutes();
     if (minute % 5 === 0) {
-      if (isPollerRunning) {
-        console.log('[Scheduler] Brevo poller already running — skipping this cycle.');
-      } else {
-        isPollerRunning = true;
-
-        const isHourlyWidePass = (minute % 60 === 0);
-        const passType = isHourlyWidePass ? 'wide' : 'normal';
-
-        pollBrevoOpens({ isWidePass: isHourlyWidePass })
-          .catch(err => {
-            console.error(`[Scheduler] Brevo poller error:`, err.message);
-          })
-          .finally(() => {
-            isPollerRunning = false;
-            if (isHourlyWidePass) {
-              lastWidePassTime = nowUTC;
-            }
-          });
-      }
+      if (isPollerRunning) return;
+      isPollerRunning = true;
+      const isHourlyWidePass = minute % 60 === 0;
+      pollBrevoOpens({ isWidePass: isHourlyWidePass })
+        .catch((err) => console.error('[Scheduler] Brevo poller error:', err.message))
+        .finally(() => {
+          isPollerRunning = false;
+        });
     }
   });
 };

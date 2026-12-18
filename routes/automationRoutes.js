@@ -6,11 +6,13 @@ const {
   createAutomation,
   updateAutomation,
   deleteAutomation,
+  runAutomationNow,
 } = require('../controllers/automationController');
 
 router.get('/',    getAllAutomations);
 router.get('/:id', getAutomationById);
 router.post('/',   createAutomation);
+router.post('/:id/run', runAutomationNow);
 router.put('/:id', updateAutomation);
 router.delete('/:id', deleteAutomation);
 

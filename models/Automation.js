@@ -36,11 +36,28 @@ const automationSchema = new mongoose.Schema({
     default: 20,
     min: 0,
   },
-  // "HH:mm" 24-hour format, e.g. "09:00", "14:30"
+  // "HH:mm" 24-hour format — when to SEND emails (not lead finding, if splitFindSend)
   scheduledTime: {
     type: String,
     required: true,
     match: [/^\d{2}:\d{2}$/, 'scheduledTime must be in HH:mm format'],
+  },
+  // When true: finder runs at finderScheduleTimes; send only at scheduledTime
+  splitFindSend: {
+    type: Boolean,
+    default: true,
+  },
+  finderScheduleTimes: {
+    type: [String],
+    default: ['09:00', '13:00', '17:00'],
+  },
+  lastFinderRunAt: {
+    type: Date,
+    default: null,
+  },
+  lastSendRunAt: {
+    type: Date,
+    default: null,
   },
   status: {
     type: String,

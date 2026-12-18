@@ -91,7 +91,7 @@ check('German tag uses German fallback when lead has no websiteIssue', () => {
   );
   assert.equal(
     replaceTemplateVariables('{{websiteIssueDe}}', { websiteIssue: 'your site is difficult to use on a phone' }, {}),
-    'your site is difficult to use on a phone'
+    'Ihre Website ist auf dem Smartphone schwer nutzbar'
   );
 });
 

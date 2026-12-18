@@ -181,6 +181,19 @@ const GERMAN_DICT = {
   'auto repair':        ['Autowerkstatt', 'KFZ-Werkstatt'],
   'car dealer':         ['Autohaus'],
   'car dealership':     ['Autohaus'],
+
+  // Caravan / RV (DE)
+  'motorhome dealer':           ['Wohnmobil Händler', 'Reisemobil Händler'],
+  'caravan dealer':             ['Caravan Händler', 'Wohnwagen Händler'],
+  'camper van dealer':          ['Campervan Händler', 'Kastenwagen Händler'],
+  'rv dealer':                  ['Reisemobil Händler', 'Wohnmobil Händler'],
+  'caravan sales':              ['Wohnwagen Händler', 'Caravan Händler'],
+  'motor caravan dealer':       ['Reisemobil Händler', 'Wohnmobil Händler'],
+  'camping equipment store':    ['Camping Fachhandel', 'Camping Zubehör'],
+  'caravan service':            ['Wohnmobil Werkstatt', 'Reisemobil Service'],
+  'camper workshop':            ['Camper Werkstatt', 'Wohnmobil Service'],
+  'recreational vehicle dealer': ['Reisemobil Händler', 'Wohnmobil Händler'],
+  'camping store':              ['Camping Fachhandel', 'Campingladen'],
 };
 
 // Pre-computed sorted list of dictionary keys for Levenshtein search

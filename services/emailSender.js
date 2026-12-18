@@ -200,6 +200,7 @@ const sendEmailsToLeads = async ({
 
   const PUBLIC_BACKEND_URL = process.env.PUBLIC_BACKEND_URL || 'http://localhost:5000';
   let sentCount = 0;
+  let failedCount = 0;
 
   console.log(
     `[emailSender] Pace: ${schedule.emailGapSeconds}s between emails, ` +
@@ -298,7 +299,13 @@ const sendEmailsToLeads = async ({
         );
       } else {
         emailLog.status = 'failed';
+        const reason = String(emailResult.error || 'Send failed').slice(0, 500);
+        emailLog.failReason = reason;
         await emailLog.save();
+        failedCount++;
+        if (!campaign.lastSendError) {
+          campaign.lastSendError = reason;
+        }
         console.error(
           `[emailSender] Failed → ${lead.email}: ${emailResult.error}`
         );
@@ -306,27 +313,36 @@ const sendEmailsToLeads = async ({
 
       // ── Update live campaign progress ─────────────────────────────────────
       campaign.sentCount = sentCount;
+      campaign.failedCount = failedCount;
       await campaign.save();
 
     } catch (emailError) {
       console.error(`[emailSender] Unexpected error for ${lead.email}:`, emailError);
 
       // Persist a failed log so the run is auditable
+      failedCount++;
+      const reason = String(emailError.message || 'Unexpected send error').slice(0, 500);
       try {
         await new EmailLog({
           campaignId: campaign._id,
           leadId:     lead._id,
           email:      lead.email,
           status:     'failed',
+          failReason: reason,
           trackingId: generateTrackingToken(),
         }).save();
       } catch (_) { /* swallow secondary error */ }
+      if (!campaign.lastSendError) {
+        campaign.lastSendError = reason;
+      }
+      campaign.failedCount = failedCount;
+      await campaign.save();
     }
       if (i < part.length - 1) await sleep(schedule.emailGapMs);
     }
   }
 
-  return { sentCount };
+  return { sentCount, failedCount };
 };
 
 // ─── Exports ──────────────────────────────────────────────────────────────────

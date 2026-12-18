@@ -40,10 +40,14 @@ const TOMTOM_POI_URL       = 'https://api.tomtom.com/search/2/poiSearch';
 const TOMTOM_GEO_URL       = 'https://api.tomtom.com/search/2/geocode';
 const TOMTOM_PAGE_SIZE     = 100;
 const TOMTOM_CALL_DELAY_MS = 250;
-const getTomTomMaxCalls    = () => parseInt(process.env.TOMTOM_MAX_CALLS_PER_RUN, 10) || 40;
+const getTomTomMaxCalls    = () => parseInt(process.env.TOMTOM_MAX_CALLS_PER_RUN, 10) || 50;
 const MAX_PAGES_SINGLE_CITY = 6;
 const MAX_ROUNDS           = 3;
-const TIME_LIMIT_MS        = 6 * 60 * 1000;   // 6 minutes
+const getTimeLimitMs = () => {
+  const parsed = parseInt(process.env.LEAD_FINDER_TIME_LIMIT_MS, 10);
+  if (!Number.isNaN(parsed) && parsed >= 60_000) return parsed;
+  return 12 * 60 * 1000;
+};
 const SCRAPE_CONCURRENCY   = 20;
 const FETCH_TIMEOUT_MS     = 8_000;
 const SITE_BUDGET_MS       = 25_000;
@@ -617,7 +621,7 @@ async function collectForNiche({
     pagesThisRound < maxPages
   ) {
     if (cancelFlag?.cancelled === true) break;
-    if (runStart && (Date.now() - runStart) >= TIME_LIMIT_MS) break;
+    if (runStart && (Date.now() - runStart) >= getTimeLimitMs()) break;
 
     // Check TomTom call budget
     if (tomtomCallCounter.count >= maxCalls) {
@@ -918,7 +922,7 @@ const runMultiNicheSearch = async ({
 
     const runStart = Date.now();
     const elapsed      = () => Math.round((Date.now() - runStart) / 1000);
-    const timeLimitHit = () => (Date.now() - runStart) >= TIME_LIMIT_MS;
+    const timeLimitHit = () => (Date.now() - runStart) >= getTimeLimitMs();
 
     const rotatingCities = !city ? citiesForCountry(country) : null;
     const isAllCitiesGermany = Boolean(rotatingCities);
