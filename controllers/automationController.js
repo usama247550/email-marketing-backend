@@ -246,6 +246,14 @@ exports.runAutomationNow = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Automation not found' });
     }
 
+    if (automation.status !== 'active') {
+      return res.status(400).json({
+        success: false,
+        message:
+          'Automation is paused — activate it first. Paused automations do not run Find or Send (scheduler or manual).',
+      });
+    }
+
     const raw = req.body?.phase;
     const phase = raw === 'finder' || raw === 'send' || raw === 'all' ? raw : 'all';
 

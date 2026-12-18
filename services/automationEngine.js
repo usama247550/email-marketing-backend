@@ -100,6 +100,9 @@ async function claimAutomation(automationId) {
 }
 
 async function runFinderStep(automation) {
+  if (automation.status !== 'active') {
+    return { foundCount: 0, skipped: true };
+  }
   if (automation.leadSource !== 'finder' || !automation.finder) {
     return { foundCount: 0, skipped: true };
   }

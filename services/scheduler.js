@@ -71,6 +71,8 @@ const startScheduler = () => {
     if (activeAutomations.length === 0) return;
 
     for (const automation of activeAutomations) {
+      if (automation.status !== 'active') continue;
+
       const split = automation.splitFindSend !== false;
 
       if (split && automation.leadSource === 'finder') {
